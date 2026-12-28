@@ -1,0 +1,73 @@
+name: Fork checks
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+
+concurrency:
+  group: fork-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+      - name: Build image and start network shares
+        run: |
+          docker build --quiet --file fork/Dockerfile --tag frigate-fork . &
+          build=$!
+          sudo apt-get update -qq
+          sudo apt-get install -qq -y nfs-kernel-server samba cifs-utils >/dev/null
+          sudo mkdir -p /srv/cold-nfs /srv/cold-smb
+          sudo chmod 777 /srv/cold-nfs /srv/cold-smb
+          echo '/srv/cold-nfs *(rw,sync,no_subtree_check,no_root_squash)' | sudo tee /etc/exports
+          sudo exportfs -ra
+          sudo systemctl restart nfs-server
+          printf '[cold]\npath = /srv/cold-smb\nguest ok = yes\nread only = no\nforce user = root\n' |
+            sudo tee -a /etc/samba/smb.conf >/dev/null
+          sudo systemctl restart smbd
+          docker volume create cold-nfs --opt type=nfs --opt device=:/srv/cold-nfs \
+            --opt o=addr=127.0.0.1,rw,nfsvers=4.2,soft
+          docker volume create cold-smb --opt type=cifs --opt device=//127.0.0.1/cold \
+            --opt o=addr=127.0.0.1,guest,rw,vers=3.0,soft
+          wait "$build"
+      - name: Unit tests and network share checks
+        run: |
+          docker run --rm --entrypoint python3 --workdir /opt/frigate frigate-fork \
+            -u -m unittest > unit.log 2>&1 &
+          unit=$!
+          bash fork/check-cold-storage.sh frigate-fork cold-nfs "sudo systemctl stop nfs-server" > nfs.log 2>&1 &
+          nfs=$!
+          bash fork/check-cold-storage.sh frigate-fork cold-smb "sudo systemctl stop smbd" > smb.log 2>&1 &
+          smb=$!
+          failed=0
+          wait "$unit" || { echo "::error::unit tests failed"; failed=1; }
+          wait "$nfs" || { echo "::error::NFS check failed"; failed=1; }
+          wait "$smb" || { echo "::error::SMB check failed"; failed=1; }
+          for log in nfs smb; do echo "== $log"; cat "$log.log"; done
+          echo "== unit"; grep -E '^(ERROR|FAIL):' unit.log || true; tail -n 5 unit.log
+          exit "$failed"
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: pipx install ruff==0.15.20
+      - run: ruff format --check frigate migrations
+      - run: ruff check frigate migrations
+      - run: shellcheck fork/*.sh
