@@ -14,8 +14,12 @@ from playhouse.sqlite_ext import SqliteExtDatabase
 from frigate.config import CameraConfig, FrigateConfig, RetainModeEnum
 from frigate.const import CACHE_DIR, CLIPS_DIR, MAX_WAL_SIZE, RECORD_DIR
 from frigate.models import Previews, Recordings, ReviewSegment, UserReviewStatus
+from frigate.record.cold_storage import (
+    ColdStorageMover,
+    remove_empty_recording_directories,
+)
 from frigate.util.builtin import clear_and_unlink
-from frigate.util.media import remove_empty_directories
+from frigate.util.cold_storage import RecordingFiles
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +31,8 @@ class RecordingCleanup(threading.Thread):
         super().__init__(name="recording_cleanup")
         self.config = config
         self.stop_event = stop_event
+        self.recording_files = RecordingFiles()
+        self.cold_storage_mover = ColdStorageMover(config, stop_event)
 
     def clean_tmp_previews(self) -> None:
         """delete any previews in the cache that are more than 1 hour old."""
@@ -200,7 +206,9 @@ class RecordingCleanup(threading.Thread):
                 or (mode == RetainModeEnum.active_objects and recording.objects == 0)
             ):
                 recording_path = Path(recording.path)
-                recording_path.unlink(missing_ok=True)
+                if not self.recording_files.delete(recording_path):
+                    kept_recordings.append((recording.start_time, recording.end_time))
+                    continue
                 deleted_recordings.add(recording.id)
                 maybe_empty_dirs.add(recording_path.parent)
             else:
@@ -310,7 +318,8 @@ class RecordingCleanup(threading.Thread):
         deleted_recordings = set()
         for recording in no_camera_recordings:
             recording_path = Path(recording.path)
-            recording_path.unlink(missing_ok=True)
+            if not self.recording_files.delete(recording_path):
+                continue
             deleted_recordings.add(recording.id)
             maybe_empty_dirs.add(recording_path.parent)
 
@@ -371,6 +380,13 @@ class RecordingCleanup(threading.Thread):
 
         return maybe_empty_dirs
 
+    def run_retention_pass(self) -> None:
+        """Delete expired recordings, then move older ones to cold storage."""
+        self.recording_files = RecordingFiles()
+        maybe_empty_dirs = self.expire_recordings()
+        remove_empty_recording_directories(Path(RECORD_DIR), maybe_empty_dirs)
+        self.cold_storage_mover.move_expired()
+
     def run(self) -> None:
 
         if self.config.safe_mode:
@@ -387,6 +403,5 @@ class RecordingCleanup(threading.Thread):
 
             if counter == 0:
                 self.clean_tmp_clips()
-                maybe_empty_dirs = self.expire_recordings()
-                remove_empty_directories(Path(RECORD_DIR), maybe_empty_dirs)
+                self.run_retention_pass()
                 self.truncate_wal()

@@ -12,6 +12,7 @@ from frigate.config import FrigateConfig
 from frigate.const import RECORD_DIR, REPLAY_CAMERA_PREFIX
 from frigate.models import Event, Recordings
 from frigate.util.builtin import clear_and_unlink
+from frigate.util.cold_storage import is_cold
 
 logger = logging.getLogger(__name__)
 bandwidth_equation = Recordings.segment_size / (
@@ -88,7 +89,11 @@ class StorageMaintainer(threading.Thread):
 
             camera_storage = (
                 Recordings.select(fn.SUM(Recordings.segment_size))
-                .where(Recordings.camera == camera, Recordings.segment_size != 0)
+                .where(
+                    Recordings.camera == camera,
+                    Recordings.segment_size != 0,
+                    ~is_cold(),
+                )
                 .scalar()
             )
 
@@ -134,6 +139,7 @@ class StorageMaintainer(threading.Thread):
                 Recordings.segment_size,
                 Recordings.path,
             )
+            .where(~is_cold())
             .order_by(Recordings.start_time.asc())
             .namedtuples()
             .iterator()
@@ -208,6 +214,7 @@ class StorageMaintainer(threading.Thread):
                     Recordings.path,
                     Recordings.segment_size,
                 )
+                .where(~is_cold())
                 .order_by(Recordings.start_time.asc())
                 .namedtuples()
                 .iterator()

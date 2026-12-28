@@ -26,6 +26,7 @@ from frigate.models import (
     RecordingsToDelete,
     ReviewSegment,
 )
+from frigate.util.cold_storage import RecordingFiles
 
 logger = logging.getLogger(__name__)
 
@@ -124,10 +125,11 @@ def sync_recordings(
         page_size = 1000
         num_pages = (recordings_count + page_size - 1) // page_size
         recordings_to_delete: list[dict] = []
+        recording_files = RecordingFiles()
 
         for page in range(num_pages):
             for recording in recordings_query.paginate(page, page_size):
-                if not os.path.exists(recording.path):
+                if recording_files.is_missing(recording.path):
                     recordings_to_delete.append(
                         {"id": recording.id, "path": recording.path}
                     )

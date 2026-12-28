@@ -1,0 +1,6 @@
+*
+!frigate
+!migrations
+!web/public/locales/en/config
+frigate/version.py
+**/__pycache__
