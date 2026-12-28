@@ -45,8 +45,11 @@ jobs:
           wait "$build"
       - name: Unit tests and network share checks
         run: |
-          docker run --rm --entrypoint python3 --workdir /opt/frigate frigate-fork \
-            -u -m unittest > unit.log 2>&1 &
+          # some upstream tests expect go2rtc to answer
+          docker run --rm --entrypoint bash --workdir /opt/frigate frigate-fork -c '
+            /usr/local/go2rtc/bin/go2rtc -config "{}" >/dev/null 2>&1 &
+            curl -s -o /dev/null --retry 20 --retry-delay 1 --retry-connrefused http://127.0.0.1:1984/api &&
+              exec python3 -u -m unittest' > unit.log 2>&1 &
           unit=$!
           bash fork/check-cold-storage.sh frigate-fork cold-nfs "sudo systemctl stop nfs-server" > nfs.log 2>&1 &
           nfs=$!
