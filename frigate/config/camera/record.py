@@ -6,6 +6,7 @@ from frigate.const import MAX_PRE_CAPTURE
 from frigate.review.types import SeverityEnum
 
 from ..base import FrigateBaseModel
+from .cold_storage import ColdStorageConfig
 
 __all__ = [
     "ChaptersEnum",
@@ -130,6 +131,11 @@ class RecordConfig(FrigateBaseModel):
         default_factory=RecordRetainConfig,
         title="Motion retention",
         description="Number of days to retain recordings triggered by motion regardless of tracked objects. Set to 0 if you only want to retain recordings of alerts and detections.",
+    )
+    cold_storage: ColdStorageConfig = Field(
+        default_factory=ColdStorageConfig,
+        title="Cold storage",
+        description="Settings for moving older recordings to a second disk or network share.",
     )
     detections: EventsConfig = Field(
         default_factory=EventsConfig,

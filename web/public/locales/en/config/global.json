@@ -961,6 +961,22 @@
         "description": "Days to retain recordings."
       }
     },
+    "cold_storage": {
+      "label": "Cold storage",
+      "description": "Settings for moving older recordings to a second disk or network share.",
+      "enabled": {
+        "label": "Enable cold storage",
+        "description": "Move older recordings to a second disk or network share. They stay playable and are deleted by the regular retention settings."
+      },
+      "path": {
+        "label": "Cold storage path",
+        "description": "Path inside the container where the cold storage disk or network share is mounted."
+      },
+      "after_days": {
+        "label": "Move after days",
+        "description": "Age in days at which recordings that are still retained move to cold storage."
+      }
+    },
     "detections": {
       "label": "Detection retention",
       "description": "Recording retention settings for detection events including pre/post capture durations.",
